@@ -1,0 +1,11 @@
+; expect: sat unsat
+(set-logic QF_ALIA)
+(declare-const a (Array Int Int))
+(declare-const b (Array Int Int))
+(declare-const k Int)
+(assert (= b (store a k (+ (select a k) 1))))
+(assert (>= (select a 0) 5))
+(check-sat)
+(assert (= k 0))
+(assert (< (select b 0) 6))
+(check-sat)

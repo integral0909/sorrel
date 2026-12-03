@@ -14,11 +14,38 @@ pub struct Rational {
     den: Int,
 }
 
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    if a == 0 {
+        return b;
+    }
+    if b == 0 {
+        return a;
+    }
+    let shift = (a | b).trailing_zeros();
+    a >>= a.trailing_zeros();
+    loop {
+        b >>= b.trailing_zeros();
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        b -= a;
+        if b == 0 {
+            return a << shift;
+        }
+    }
+}
+
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    if a <= u64::MAX as u128 && b <= u64::MAX as u128 {
+        return gcd_u64(a as u64, b as u64) as u128;
+    }
     while b != 0 {
         let t = a % b;
         a = b;
         b = t;
+        if a <= u64::MAX as u128 && b <= u64::MAX as u128 {
+            return gcd_u64(a as u64, b as u64) as u128;
+        }
     }
     a
 }
@@ -72,8 +99,22 @@ impl Rational {
         if n == i128::MIN || d == i128::MIN {
             return Rational::new_slow(Int::from_i128(n), Int::from_i128(d));
         }
+        if d == 1 {
+            return Rational {
+                num: Int::from_i128(n),
+                den: Int::one(),
+            };
+        }
         let g = gcd_u128(n.unsigned_abs(), d.unsigned_abs()) as i128;
-        let (mut n, mut d) = (n / g, d / g);
+        let (mut n, mut d) = if g == 1 {
+            (n, d)
+        } else if let (Ok(n64), Ok(d64), Ok(g64)) =
+            (i64::try_from(n), i64::try_from(d), i64::try_from(g))
+        {
+            ((n64 / g64) as i128, (d64 / g64) as i128)
+        } else {
+            (n / g, d / g)
+        };
         if d < 0 {
             n = -n;
             d = -d;

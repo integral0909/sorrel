@@ -191,8 +191,10 @@ fn gen(dir: &Path) -> std::io::Result<()> {
             lra_schedule(jobs, 3, slack, jobs as u64),
         )?;
     }
-    write("bv_factor_16.smt2", bv_factor(16, 3_837_523))?; // 1999 * 1919.7.. -> unsat? see file
-    write("bv_factor_20.smt2", bv_factor(20, 1_000_036_000_099))?;
+    // 65521 * 65519 and 1000003 * 999983 (products of two primes).
+    write("bv_factor_16.smt2", bv_factor(16, 4_292_870_399))?;
+    write("bv_factor_20.smt2", bv_factor(20, 999_985_999_949))?;
+    // The largest 32-bit prime has no factors in range.
     write("bv_factor_prime_16.smt2", bv_factor(16, 4_294_967_291))?;
     for w in [32u32, 64] {
         write(&format!("bv_add_identity_{}.smt2", w), bv_identity(w))?;

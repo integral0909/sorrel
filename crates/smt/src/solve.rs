@@ -156,6 +156,9 @@ pub fn check_sat(
             Err(e) => return Outcome::unknown(e),
         }
     }
+    if let Err(e) = enc.encode_arrays(tm) {
+        return Outcome::unknown(e);
+    }
     let encode_time = start.elapsed();
     enc.sat.set_deadline(deadline);
     let r = enc.sat.solve_with(&mut enc.th, &lits);

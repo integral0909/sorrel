@@ -134,6 +134,9 @@ pub struct Solver {
     conflicts_since_restart: u64,
     luby_index: u64,
     scratch: Vec<Lit>,
+    /// Theory lemmas not yet added (kept across early returns so that
+    /// permanent definitions are never lost).
+    deferred: Vec<(Vec<Lit>, bool)>,
 }
 
 impl Default for Solver {
@@ -201,6 +204,7 @@ impl Solver {
             conflicts_since_restart: 0,
             luby_index: 0,
             scratch: Vec::new(),
+            deferred: Vec::new(),
         }
     }
 
@@ -983,6 +987,7 @@ impl Solver {
         for (v, p) in phases {
             self.polarity[v.index()] = p;
         }
+        self.deferred.extend(lemmas);
         if let Some(c) = conflict {
             return self.theory_conflict(theory, c);
         }
@@ -1002,7 +1007,11 @@ impl Solver {
                 }
             }
         }
-        for (lemma, permanent) in lemmas {
+        self.flush_deferred(theory)
+    }
+
+    fn flush_deferred<T: Theory>(&mut self, theory: &mut T) -> Outcome {
+        while let Some((lemma, permanent)) = self.deferred.pop() {
             match self.add_lemma(theory, lemma, permanent) {
                 Outcome::Ok => {}
                 other => return other,
@@ -1014,6 +1023,12 @@ impl Solver {
     /// Boolean and theory propagation to a fixpoint.
     fn propagate_all<T: Theory>(&mut self, theory: &mut T) -> Outcome {
         loop {
+            if !self.deferred.is_empty() {
+                match self.flush_deferred(theory) {
+                    Outcome::Ok => {}
+                    other => return other,
+                }
+            }
             if let Some(c) = self.propagate() {
                 return Outcome::Conflict(c);
             }

@@ -271,13 +271,18 @@ impl TheoryManager {
                 .push((n, v));
         }
         let mut needed: Vec<((Node, u32), (Node, u32))> = Vec::new();
+        // Same value, different classes: link one representative per class
+        // in a chain (k classes need k-1 equalities, not k^2).
         for group in by_value.values() {
-            for i in 0..group.len() {
-                for j in i + 1..group.len() {
-                    if self.euf.root(group[i].0) != self.euf.root(group[j].0) {
-                        needed.push((group[i], group[j]));
-                    }
+            let mut reps: Vec<(Node, u32)> = Vec::new();
+            for &m in group {
+                let r = self.euf.root(m.0);
+                if !reps.iter().any(|x| self.euf.root(x.0) == r) {
+                    reps.push(m);
                 }
+            }
+            for w in reps.windows(2) {
+                needed.push((w[0], w[1]));
             }
         }
         let mut by_class: HashMap<Node, (Node, u32)> = HashMap::new();
@@ -319,6 +324,8 @@ impl TheoryManager {
                 Normalized::Const(_) => unreachable!(),
             };
             let el = e.positive();
+            // Try the equality the current model suggests first.
+            ctx.set_phase(e, self.arith.value(va) == self.arith.value(vb));
             ctx.lemma(vec![!el, le], true);
             ctx.lemma(vec![!el, ge], true);
             ctx.lemma(vec![el, !le, !ge], true);
@@ -385,6 +392,8 @@ impl Theory for TheoryManager {
                 ctx.conflict(expl.into_iter().map(|x| !x).collect());
                 return;
             }
+            let is_undef = |x: Lit| ctx.value(x) == LBool::Undef;
+            self.arith.propagate_rows(&is_undef);
         }
         for l in self.euf.out_props.drain(..) {
             ctx.propagate(l);

@@ -47,16 +47,18 @@ pub enum Logic {
     QfBv,
     QfUflra,
     QfUflia,
+    QfAlia,
 }
 
 impl Logic {
-    pub const ALL: [Logic; 6] = [
+    pub const ALL: [Logic; 7] = [
         Logic::QfUf,
         Logic::QfLra,
         Logic::QfLia,
         Logic::QfBv,
         Logic::QfUflra,
         Logic::QfUflia,
+        Logic::QfAlia,
     ];
 
     pub fn name(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Logic {
             Logic::QfBv => "QF_BV",
             Logic::QfUflra => "QF_UFLRA",
             Logic::QfUflia => "QF_UFLIA",
+            Logic::QfAlia => "QF_ALIA",
         }
     }
 }
@@ -151,7 +154,35 @@ impl Gen<'_> {
         }
     }
 
+    fn array_term(&mut self, depth: usize) -> String {
+        if depth == 0 || self.rng.chance(40) {
+            return format!("m{}", self.rng.below(2));
+        }
+        if self.rng.chance(80) {
+            format!(
+                "(store {} {} {})",
+                self.array_term(depth - 1),
+                self.arith_term(0),
+                self.arith_term(0)
+            )
+        } else {
+            format!(
+                "(ite {} {} {})",
+                self.bool_atom(depth - 1),
+                self.array_term(depth - 1),
+                self.array_term(depth - 1)
+            )
+        }
+    }
+
     fn arith_term(&mut self, depth: usize) -> String {
+        if self.logic == Logic::QfAlia && depth > 0 && self.rng.chance(30) {
+            return format!(
+                "(select {} {})",
+                self.array_term(depth - 1),
+                self.arith_term(0)
+            );
+        }
         if depth == 0 || self.rng.chance(30) {
             return if self.rng.chance(80) {
                 format!("x{}", self.rng.below(self.vars))
@@ -295,6 +326,9 @@ impl Gen<'_> {
                 let op = *self.rng.pick(&ops);
                 format!("({} {} {})", op, self.bv_term(depth), self.bv_term(depth))
             }
+            Logic::QfAlia if self.rng.chance(20) => {
+                format!("(= {} {})", self.array_term(depth), self.array_term(depth))
+            }
             _ => {
                 let ops = ["<=", "<", ">=", ">", "=", "=", "distinct"];
                 let op = *self.rng.pick(&ops);
@@ -361,13 +395,22 @@ pub fn generate(logic: Logic, rng: &mut Rng) -> String {
             for i in 0..g.vars {
                 let _ = writeln!(s, "(declare-const x{} {})", i, srt);
             }
+            if logic == Logic::QfAlia {
+                s.push_str(
+                    "(declare-const m0 (Array Int Int))\n(declare-const m1 (Array Int Int))\n",
+                );
+            }
             if g.has_uf() {
                 let _ = writeln!(s, "(declare-fun h ({}) {})", srt, srt);
                 let _ = writeln!(s, "(declare-fun k ({} {}) {})", srt, srt, srt);
             }
         }
     }
-    let n = 4 + g.rng.below(12);
+    let n = if logic == Logic::QfAlia {
+        3 + g.rng.below(6)
+    } else {
+        4 + g.rng.below(12)
+    };
     for _ in 0..n {
         let c = g.clause();
         let _ = writeln!(s, "(assert {})", c);

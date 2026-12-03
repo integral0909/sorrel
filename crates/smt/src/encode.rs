@@ -9,7 +9,7 @@
 use crate::bitblast::Gates;
 use crate::combine::{Rel, TAtom, TheoryManager};
 use crate::euf::Node;
-use crate::model::{FunInterp, Model, Value};
+use crate::model::{ArrayValue, FunInterp, Model, Value};
 use crate::term::{FunId, Op, Sort, TermId, TermManager};
 use sorrel_num::{Int, Rational};
 use sorrel_sat::{Lit, Solver, Var};
@@ -32,7 +32,13 @@ pub struct Encoder {
     euf_relevant: HashSet<TermId>,
     pub uses_euf: bool,
     pub uses_arith: bool,
+    /// Equalities between arrays, for extensionality.
+    array_eqs: Vec<(TermId, TermId, Lit)>,
+    pub uses_arrays: bool,
 }
+
+const SELECT_KEY: u32 = 0x7FFF_FFF0;
+const STORE_KEY: u32 = 0x7FFF_FFF1;
 
 fn add_poly(a: &mut Poly, v: u32, c: &Rational) {
     let e = a.entry(v).or_insert_with(Rational::zero);
@@ -65,6 +71,8 @@ impl Encoder {
             euf_relevant: HashSet::new(),
             uses_euf: false,
             uses_arith: false,
+            array_eqs: Vec::new(),
+            uses_arrays: false,
         }
     }
 
@@ -79,12 +87,13 @@ impl Encoder {
                 continue;
             }
             let d = tm.data(t);
-            let is_app = matches!(d.op, Op::Uf(_)) && !d.args.is_empty();
+            let is_app = (matches!(d.op, Op::Uf(_)) && !d.args.is_empty())
+                || matches!(d.op, Op::Select | Op::Store);
             if is_app {
                 self.euf_relevant.insert(t);
                 self.euf_relevant.extend(d.args.iter().copied());
             }
-            if let Sort::Uninterpreted(_) = d.sort {
+            if let Sort::Uninterpreted(_) | Sort::Array(_) = d.sort {
                 self.euf_relevant.insert(t);
             }
             stack.extend(d.args.iter().copied());
@@ -235,7 +244,10 @@ impl Encoder {
                     _ => g.sle(s, &b, &a),
                 }
             }
-            Op::Select => return Err("unsupported: arrays".into()),
+            Op::Select => {
+                let n = self.euf_node(tm, t)?;
+                self.node_bool[&n]
+            }
             op => return Err(format!("unsupported Boolean operator '{}'", op.name())),
         };
         self.lits.insert(t, l);
@@ -286,7 +298,15 @@ impl Encoder {
                 let nb = self.euf_node(tm, b)?;
                 Ok(self.euf_eq_atom(na, nb, None))
             }
-            Sort::Array(_) => Err("unsupported: arrays".into()),
+            Sort::Array(_) => {
+                let na = self.euf_node(tm, a)?;
+                let nb = self.euf_node(tm, b)?;
+                let l = self.euf_eq_atom(na, nb, None);
+                if na != nb {
+                    self.array_eqs.push((a, b, l));
+                }
+                Ok(l)
+            }
         }
     }
 
@@ -329,6 +349,20 @@ impl Encoder {
                 }
                 self.th.euf.add_node(f, ns)
             }
+            Op::Select | Op::Store => {
+                self.uses_arrays = true;
+                let key = if d.op == Op::Select {
+                    SELECT_KEY
+                } else {
+                    STORE_KEY
+                };
+                let args = d.args.clone();
+                let mut ns = Vec::with_capacity(args.len());
+                for &a in &args {
+                    ns.push(self.euf_node(tm, a)?);
+                }
+                self.th.euf.add_node(key, ns)
+            }
             _ => self.th.euf.add_node(0x8000_0000 | t.0, vec![]),
         };
         self.nodes.insert(t, n);
@@ -339,7 +373,8 @@ impl Encoder {
                 self.th.set_atom(v, TAtom::EufBool(n));
                 self.node_bool.insert(n, v.positive());
                 // Link non-predicate Boolean terms to their own literal.
-                let is_pred = matches!(d.op, Op::Uf(_)) && !d.args.is_empty();
+                let is_pred =
+                    (matches!(d.op, Op::Uf(_)) && !d.args.is_empty()) || d.op == Op::Select;
                 if !is_pred {
                     let l = self.lit(tm, t)?;
                     let tv = v.positive();
@@ -366,7 +401,14 @@ impl Encoder {
             Sort::BitVec(_) => {
                 return Err("unsupported: bit-vectors inside uninterpreted functions".into());
             }
-            Sort::Array(_) => return Err("unsupported: arrays".into()),
+            Sort::Array(p) => {
+                self.uses_arrays = true;
+                if matches!(p.0, Sort::BitVec(_) | Sort::Array(_))
+                    || matches!(p.1, Sort::BitVec(_) | Sort::Array(_))
+                {
+                    return Err("unsupported: arrays over bit-vectors or nested arrays".into());
+                }
+            }
             Sort::Uninterpreted(_) => {}
         }
         Ok(n)
@@ -610,6 +652,105 @@ impl Encoder {
         Ok(out)
     }
 
+    /// Instantiates the array axioms over the finite set of index terms:
+    /// read-over-write for every store and index, extensionality through a
+    /// fresh witness index for every array equality, and a select of every
+    /// array term at every index (so models can be read off EUF).
+    pub fn encode_arrays(&mut self, tm: &mut TermManager) -> Result<(), String> {
+        if !self.uses_arrays {
+            return Ok(());
+        }
+        // Extensionality witnesses first: they extend the index set.
+        let eqs = std::mem::take(&mut self.array_eqs);
+        let mut ext = Vec::new();
+        for (a, b, l) in eqs {
+            let idx_sort = match tm.sort(a) {
+                Sort::Array(p) => p.0.clone(),
+                _ => unreachable!(),
+            };
+            let k = tm.fresh_const("ext", idx_sort);
+            let sa = tm.mk(Op::Select, vec![a, k])?;
+            let sb = tm.mk(Op::Select, vec![b, k])?;
+            self.euf_relevant.extend([k, sa, sb]);
+            ext.push((sa, sb, l));
+        }
+        for (sa, sb, l) in ext {
+            let e = self.eq_lit(tm, sa, sb)?;
+            self.sat.add_clause(&[l, !e]);
+        }
+        // Collect arrays and indices (iterate until no new terms appear).
+        let mut done_pairs: HashSet<(TermId, TermId)> = HashSet::new();
+        let mut done_row: HashSet<(TermId, TermId)> = HashSet::new();
+        loop {
+            let mut arrays: Vec<TermId> = Vec::new();
+            let mut indices: HashMap<Sort, Vec<TermId>> = HashMap::new();
+            let mut stores: Vec<TermId> = Vec::new();
+            for &(_, t) in &self.node_terms {
+                if let Sort::Array(_) = tm.sort(t) {
+                    arrays.push(t);
+                }
+                match tm.op(t) {
+                    Op::Select => {
+                        let i = tm.args(t)[1];
+                        indices.entry(tm.sort(i).clone()).or_default().push(i);
+                    }
+                    Op::Store => {
+                        let i = tm.args(t)[1];
+                        indices.entry(tm.sort(i).clone()).or_default().push(i);
+                        stores.push(t);
+                    }
+                    _ => {}
+                }
+            }
+            for v in indices.values_mut() {
+                v.sort();
+                v.dedup();
+            }
+            if arrays.len() * indices.values().map(|v| v.len()).sum::<usize>() > 200_000 {
+                return Err("unsupported: array instantiation too large".into());
+            }
+            let before = self.node_terms.len();
+            for &arr in &arrays {
+                let isort = match tm.sort(arr) {
+                    Sort::Array(p) => p.0.clone(),
+                    _ => unreachable!(),
+                };
+                for &j in indices.get(&isort).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if done_pairs.insert((arr, j)) {
+                        let sel = tm.mk(Op::Select, vec![arr, j])?;
+                        self.euf_relevant.insert(sel);
+                        self.euf_node(tm, sel)?;
+                    }
+                }
+            }
+            for &st in &stores {
+                let (a, i, v) = (tm.args(st)[0], tm.args(st)[1], tm.args(st)[2]);
+                if done_row.insert((st, i)) {
+                    let si = tm.mk(Op::Select, vec![st, i])?;
+                    self.euf_relevant.insert(si);
+                    let e = self.eq_lit(tm, si, v)?;
+                    self.sat.add_clause(&[e]);
+                }
+                let isort = tm.sort(i).clone();
+                for &j in indices.get(&isort).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if j == i || !done_row.insert((st, j)) {
+                        continue;
+                    }
+                    let sj = tm.mk(Op::Select, vec![st, j])?;
+                    let aj = tm.mk(Op::Select, vec![a, j])?;
+                    self.euf_relevant.extend([sj, aj]);
+                    let same = self.eq_lit(tm, i, j)?;
+                    let row = self.eq_lit(tm, sj, aj)?;
+                    self.sat.add_clause(&[same, row]);
+                }
+            }
+            if self.node_terms.len() == before {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Builds a model for the user's declared symbols after SAT.
     pub fn build_model(&self, tm: &TermManager) -> Model {
         let mut model = Model::default();
@@ -643,6 +784,28 @@ impl Encoder {
                 _ => Value::default_for(sort),
             };
             node_value.insert(n, v);
+        }
+        // Arrays: read entries off the select nodes of each array class.
+        let mut entries: HashMap<Node, Vec<(Value, Value)>> = HashMap::new();
+        for &(n, t) in &self.node_terms {
+            if *tm.op(t) == Op::Select {
+                let arr = self.nodes[&tm.args(t)[0]];
+                let idx = self.nodes[&tm.args(t)[1]];
+                entries
+                    .entry(self.th.euf.root(arr))
+                    .or_default()
+                    .push((node_value[&idx].clone(), node_value[&n].clone()));
+            }
+        }
+        for &(n, t) in &self.node_terms {
+            if let Sort::Array(p) = tm.sort(t) {
+                let es = entries
+                    .get(&self.th.euf.root(n))
+                    .cloned()
+                    .unwrap_or_default();
+                let v = Value::Array(Rc::new(ArrayValue::new(Value::default_for(&p.1), es)));
+                node_value.insert(n, v);
+            }
         }
         let mut apps: HashMap<FunId, Vec<(Vec<Value>, Value)>> = HashMap::new();
         for &(n, t) in &self.node_terms {
@@ -691,7 +854,10 @@ impl Encoder {
                         Some(n) => node_value[n].clone(),
                         None => Value::default_for(&decl.ret),
                     },
-                    Sort::Array(_) => Value::default_for(&decl.ret),
+                    Sort::Array(_) => match self.nodes.get(&t) {
+                        Some(n) => node_value[n].clone(),
+                        None => Value::default_for(&decl.ret),
+                    },
                 };
                 model.consts.insert(f, v);
             } else {

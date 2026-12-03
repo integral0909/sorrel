@@ -165,6 +165,10 @@ pub struct Arith {
     expl: HashMap<Lit, Vec<Lit>>,
     pub out_props: Vec<Lit>,
     int_calls: u64,
+    /// Variables whose bounds changed since the last row propagation.
+    touched: Vec<u32>,
+    row_stamp: Vec<u64>,
+    stamp: u64,
     pub stats: ArithStats,
 }
 
@@ -298,6 +302,7 @@ impl Arith {
     }
 
     pub fn backtrack(&mut self, level: usize) {
+        self.touched.clear();
         if self.marks.len() <= level {
             return;
         }
@@ -401,6 +406,7 @@ impl Arith {
                 return Err(vec![lit, l.lit]);
             }
         }
+        self.touched.push(x);
         let old = self.upper[x as usize].replace(Bound {
             val: val.clone(),
             lit,
@@ -430,6 +436,7 @@ impl Arith {
                 return Err(vec![lit, u.lit]);
             }
         }
+        self.touched.push(x);
         let old = self.lower[x as usize].replace(Bound {
             val: val.clone(),
             lit,
@@ -614,6 +621,98 @@ impl Arith {
                 }
             }
             self.rows[k as usize].coeffs = merged;
+        }
+    }
+
+    /// Bound propagation over tableau rows: for every short row that
+    /// contains a variable whose bound changed, derive implied bounds for
+    /// each variable of the row from the bounds of the others and
+    /// propagate the atoms they imply.
+    pub fn propagate_rows(&mut self, is_undef: &dyn Fn(Lit) -> bool) {
+        let touched = std::mem::take(&mut self.touched);
+        self.stamp += 1;
+        if self.row_stamp.len() < self.rows.len() {
+            self.row_stamp.resize(self.rows.len(), 0);
+        }
+        let mut rows = Vec::new();
+        for x in touched {
+            let mut cand: Vec<u32> = self.cols[x as usize].clone();
+            if let Some(r) = self.basic_row[x as usize] {
+                cand.push(r);
+            }
+            for r in cand {
+                if self.row_stamp[r as usize] != self.stamp {
+                    self.row_stamp[r as usize] = self.stamp;
+                    rows.push(r);
+                }
+            }
+            if rows.len() > 64 {
+                break;
+            }
+        }
+        for r in rows {
+            self.propagate_row(r, is_undef);
+        }
+    }
+
+    fn propagate_row(&mut self, r: u32, is_undef: &dyn Fn(Lit) -> bool) {
+        let row = &self.rows[r as usize];
+        if row.coeffs.len() > 10 {
+            return;
+        }
+        // sum of c_j * x_j = 0 over all entries (the basic one has c = -1).
+        let mut ents: Vec<(u32, Rational)> = row.coeffs.clone();
+        ents.push((row.basic, -Rational::one()));
+        for k in 0..ents.len() {
+            let (xk, ref ck) = ents[k];
+            if self.var_atoms[xk as usize].is_empty() {
+                continue;
+            }
+            for want_upper in [true, false] {
+                let mut sum = DeltaRat::default();
+                let mut lits = Vec::new();
+                let mut ok = true;
+                for (j, (xj, cj)) in ents.iter().enumerate() {
+                    if j == k {
+                        continue;
+                    }
+                    let coef = -(cj / ck);
+                    let b = if coef.is_positive() == want_upper {
+                        &self.upper[*xj as usize]
+                    } else {
+                        &self.lower[*xj as usize]
+                    };
+                    match b {
+                        Some(b) => {
+                            sum = &sum + &b.val.scale(&coef);
+                            lits.push(b.lit);
+                        }
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                for i in 0..self.var_atoms[xk as usize].len() {
+                    let at = &self.atoms[self.var_atoms[xk as usize][i] as usize];
+                    let b = DeltaRat::from_rat(at.bound.clone());
+                    let p = match (want_upper, at.kind) {
+                        (true, AtomKind::Le) if sum <= b => at.lit,
+                        (true, AtomKind::Ge) if sum < b => !at.lit,
+                        (false, AtomKind::Ge) if sum >= b => at.lit,
+                        (false, AtomKind::Le) if sum > b => !at.lit,
+                        _ => continue,
+                    };
+                    if is_undef(p) {
+                        self.expl.insert(p, lits.clone());
+                        self.out_props.push(p);
+                        self.stats.bound_props += 1;
+                    }
+                }
+            }
         }
     }
 

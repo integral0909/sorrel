@@ -642,7 +642,7 @@ impl Frontend {
         // ((as const (Array I E)) v)
         if let Some(h) = l[0].as_list() {
             if h.len() == 3 && h[0].is_symbol("as") && h[1].is_symbol("const") {
-                return err("unsupported: arrays");
+                return err("unsupported: constant arrays");
             }
         }
         let mut args = Vec::with_capacity(l.len() - 1);

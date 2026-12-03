@@ -169,3 +169,8 @@ fn fuzz_qf_uflra() {
 fn fuzz_qf_uflia() {
     fuzz_logic(Logic::QfUflia);
 }
+
+#[test]
+fn fuzz_qf_alia() {
+    fuzz_logic(Logic::QfAlia);
+}
