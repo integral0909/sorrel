@@ -1,0 +1,13 @@
+[package]
+name = "sorrel-smt"
+description = "SMT solver core for sorrel: terms, theories, SMT-LIB frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+sorrel-num = { path = "../num", version = "0.1.0" }
+sorrel-sat = { path = "../sat", version = "0.1.0" }

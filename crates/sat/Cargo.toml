@@ -1,0 +1,12 @@
+[package]
+name = "sorrel-sat"
+description = "CDCL SAT solver with DRAT proofs for sorrel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+sorrel-num = { path = "../num", version = "0.1.0" }

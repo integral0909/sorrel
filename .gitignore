@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+/bench/files/
+/bench/results/
+*.drat
+.DS_Store

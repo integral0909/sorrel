@@ -1,0 +1,17 @@
+[package]
+name = "sorrel-cli"
+description = "Command line interface of the sorrel SMT solver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+sorrel-sat = { path = "../sat", version = "0.1.0" }
+sorrel-smt = { path = "../smt", version = "0.1.0" }
+
+[[bin]]
+name = "sorrel"
+path = "src/main.rs"
