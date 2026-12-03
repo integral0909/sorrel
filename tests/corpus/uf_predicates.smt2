@@ -1,0 +1,12 @@
+; expect: sat unsat
+(set-logic QF_UF)
+(declare-sort U 0)
+(declare-fun P (U) Bool)
+(declare-fun g (U Bool) U)
+(declare-const a U) (declare-const b U) (declare-const q Bool)
+(assert (P a))
+(assert (not (P b)))
+(assert (= (g a q) (g b (P a))))
+(check-sat)
+(assert (= a b))
+(check-sat)

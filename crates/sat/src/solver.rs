@@ -975,9 +975,13 @@ impl Solver {
         props: &[Lit],
         lemmas: Vec<(Vec<Lit>, bool)>,
         new_vars: usize,
+        phases: Vec<(Var, bool)>,
     ) -> Outcome {
         for _ in 0..new_vars {
             self.new_var();
+        }
+        for (v, p) in phases {
+            self.polarity[v.index()] = p;
         }
         if let Some(c) = conflict {
             return self.theory_conflict(theory, c);
@@ -1023,13 +1027,19 @@ impl Solver {
             let start = self.theory_head;
             self.theory_head = self.trail.len();
             let scratch = std::mem::take(&mut self.scratch);
-            let (conflict, props, lemmas, new_vars) = {
+            let (conflict, props, lemmas, new_vars, phases) = {
                 let mut ctx = TheoryCtx::new(&self.assigns, scratch);
                 ctx.props.clear();
                 theory.assert_lits(&self.trail[start..], &mut ctx);
-                (ctx.conflict, ctx.props, ctx.lemmas, ctx.new_vars)
+                (
+                    ctx.conflict,
+                    ctx.props,
+                    ctx.lemmas,
+                    ctx.new_vars,
+                    ctx.phases,
+                )
             };
-            let out = self.process_ctx(theory, conflict, &props, lemmas, new_vars);
+            let out = self.process_ctx(theory, conflict, &props, lemmas, new_vars, phases);
             self.scratch = props;
             match out {
                 Outcome::Ok => {}
@@ -1111,17 +1121,23 @@ impl Solver {
                 None => {
                     self.stats.final_checks += 1;
                     let scratch = std::mem::take(&mut self.scratch);
-                    let (conflict, props, lemmas, new_vars) = {
+                    let (conflict, props, lemmas, new_vars, phases) = {
                         let mut ctx = TheoryCtx::new(&self.assigns, scratch);
                         ctx.props.clear();
                         theory.final_check(&mut ctx);
-                        (ctx.conflict, ctx.props, ctx.lemmas, ctx.new_vars)
+                        (
+                            ctx.conflict,
+                            ctx.props,
+                            ctx.lemmas,
+                            ctx.new_vars,
+                            ctx.phases,
+                        )
                     };
                     let done = conflict.is_none()
                         && props.is_empty()
                         && lemmas.is_empty()
                         && new_vars == 0;
-                    let out = self.process_ctx(theory, conflict, &props, lemmas, new_vars);
+                    let out = self.process_ctx(theory, conflict, &props, lemmas, new_vars, phases);
                     self.scratch = props;
                     match out {
                         Outcome::Unsat => return LBool::False,

@@ -17,6 +17,7 @@ pub struct TheoryCtx<'a> {
     pub(crate) conflict: Option<Vec<Lit>>,
     pub(crate) lemmas: Vec<(Vec<Lit>, bool)>,
     pub(crate) new_vars: usize,
+    pub(crate) phases: Vec<(Var, bool)>,
 }
 
 impl<'a> TheoryCtx<'a> {
@@ -28,6 +29,7 @@ impl<'a> TheoryCtx<'a> {
             conflict: None,
             lemmas: Vec::new(),
             new_vars: 0,
+            phases: Vec::new(),
         }
     }
 
@@ -66,6 +68,11 @@ impl<'a> TheoryCtx<'a> {
     /// clause database reduction; use them for definitions of new atoms.
     pub fn lemma(&mut self, clause: Vec<Lit>, permanent: bool) {
         self.lemmas.push((clause, permanent));
+    }
+
+    /// Suggests the polarity the solver should try first for `v`.
+    pub fn set_phase(&mut self, v: Var, positive: bool) {
+        self.phases.push((v, positive));
     }
 
     /// Allocates a fresh variable that the theory may use in lemmas.

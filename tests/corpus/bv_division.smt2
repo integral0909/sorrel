@@ -1,0 +1,16 @@
+; expect: unsat unsat unsat
+; Division by zero follows SMT-LIB: udiv gives all ones, urem the dividend.
+(set-logic QF_BV)
+(declare-const x (_ BitVec 6))
+(push 1)
+(assert (not (= (bvudiv x #b000000) #b111111)))
+(check-sat)
+(pop 1)
+(push 1)
+(assert (not (= (bvurem x #b000000) x)))
+(check-sat)
+(pop 1)
+(declare-const y (_ BitVec 6))
+(assert (not (= y #b000000)))
+(assert (not (= x (bvadd (bvmul (bvudiv x y) y) (bvurem x y)))))
+(check-sat)

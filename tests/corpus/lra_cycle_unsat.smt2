@@ -1,0 +1,5 @@
+; expect: unsat
+(set-logic QF_LRA)
+(declare-const x Real) (declare-const y Real) (declare-const z Real)
+(assert (< x y)) (assert (< y z)) (assert (<= z x))
+(check-sat)

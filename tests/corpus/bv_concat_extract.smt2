@@ -1,0 +1,10 @@
+; expect: unsat sat
+(set-logic QF_BV)
+(declare-const x (_ BitVec 8)) (declare-const y (_ BitVec 4))
+(push 1)
+(assert (not (= x (concat ((_ extract 7 4) x) ((_ extract 3 0) x)))))
+(check-sat)
+(pop 1)
+(assert (= ((_ sign_extend 4) y) #xfa))
+(assert (= ((_ rotate_left 1) y) #x5))
+(check-sat)

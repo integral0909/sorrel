@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
-#[derive(Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Rational {
     num: Int,
     den: Int,
@@ -21,6 +21,12 @@ fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
         b = t;
     }
     a
+}
+
+impl Default for Rational {
+    fn default() -> Rational {
+        Rational::zero()
+    }
 }
 
 impl Rational {

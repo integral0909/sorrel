@@ -1,0 +1,10 @@
+; expect: unsat unsat
+(set-logic QF_BV)
+(declare-const x (_ BitVec 8)) (declare-const y (_ BitVec 8))
+(push 1)
+(assert (not (= (bvsdiv #xf9 #x02) #xfd)))
+(check-sat)
+(pop 1)
+(assert (not (= y #x00)))
+(assert (not (= x (bvadd (bvmul (bvsdiv x y) y) (bvsrem x y)))))
+(check-sat)
