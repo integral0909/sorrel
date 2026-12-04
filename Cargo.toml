@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.82"
 license = "MIT"
-authors = ["integral0909 <sweetdream0729@gmail.com>"]
+authors = ["integral0909"]
 repository = "https://github.com/integral0909/sorrel"
 
 [profile.release]
